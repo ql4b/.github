@@ -2,8 +2,17 @@ name: Terraform Module CI
 
 # Reusable CI/release workflow for ql4b Terraform modules.
 #
-# Extracted from terraform-aws-ec2-proxy (the lifecycle template). A module
-# consumes it with a thin caller workflow:
+# Nothing in this workflow pushes to the default branch, so a ruleset that
+# requires a pull request for every change to `main` can stay on with no bypass
+# actor for CI:
+#   - terraform-docs runs on the pull request and, for same-repo PRs, commits
+#     the regenerated README to the PR branch (Dependabot and fork PRs get a
+#     read-only token, so for them it only checks);
+#   - semantic-release only pushes a tag and creates a GitHub release. Release
+#     notes live in GitHub Releases; no CHANGELOG.md is committed. Callers must
+#     not list @semantic-release/changelog or @semantic-release/git.
+#
+# A module consumes it with a thin caller workflow, pinned by commit SHA:
 #
 #   # .github/workflows/release.yml in the module repo
 #   name: Release
@@ -13,17 +22,21 @@ name: Terraform Module CI
 #     pull_request:
 #       branches: [main]
 #       types: [opened, synchronize, reopened]
+#   permissions:
+#     contents: read
 #   jobs:
 #     ci:
-#       uses: ql4b/.github/.github/workflows/terraform-module-ci.yml@main
-#       # Override only what differs from the defaults below, e.g.:
+#       uses: ql4b/.github/.github/workflows/terraform-module-ci.yml@<sha> # main
+#       permissions:
+#         contents: write      # docs commit on PR branches; release tag
+#         issues: write        # semantic-release comments
+#         pull-requests: write # semantic-release comments
 #       # with:
 #       #   checkov_skip: "CKV_TF_1,CKV_AWS_382,CKV_AWS_341"
-#       #   unit_test_filter: tests/unit.tftest.hcl
 #       secrets: inherit
 #
-# The caller owns the `on:` triggers; this workflow keys its push-only jobs
-# (docs, release) off github.event_name, which the reusable workflow still sees.
+# The caller owns the `on:` triggers; this workflow keys its jobs off
+# github.event_name, which the reusable workflow still sees.
 
 on:
   workflow_call:
@@ -44,8 +57,38 @@ on:
         description: "terraform test filter for the unit suite. Empty string skips unit tests."
         type: string
         default: "tests/unit.tftest.hcl"
+      tflint_version:
+        description: "TFLint release to install (pinned; bump deliberately)."
+        type: string
+        default: "v0.66.0"
+      terraform_docs_version:
+        description: "terraform-docs release to install. Change together with terraform_docs_sha256."
+        type: string
+        default: "v0.25.1"
+      terraform_docs_sha256:
+        description: "SHA-256 of terraform-docs-<version>-linux-amd64.tar.gz."
+        type: string
+        default: "246f1a3211c9dbbed4c4af82b856dbd40acda78816ac8cdb5203c2869b659c76"
+      node_dir:
+        description: >-
+          Directory of a Node.js package shipped with the module (for example a
+          Lambda handler). When set, Validate runs npm ci, then the package's
+          typecheck and test scripts if present. Empty string skips.
+        type: string
+        default: ""
+      node_version:
+        description: "Node.js version for node_dir and for semantic-release."
+        type: string
+        default: "22"
+      bundle_path:
+        description: >-
+          Committed build output produced by `npm run build` in node_dir, path
+          from the repository root. When set, Validate rebuilds it and fails if
+          the committed file differs. Requires node_dir. Empty string skips.
+        type: string
+        default: ""
       run_docs:
-        description: "Run the terraform-docs auto-commit job on push."
+        description: "Check and regenerate README.md with terraform-docs on pull requests."
         type: boolean
         default: true
       run_release:
@@ -57,10 +100,8 @@ on:
 permissions:
   contents: read
 
-# Serialize runs that push to the branch. The docs and release jobs both
-# commit and push back, so two runs racing (e.g. several PRs merged in quick
-# succession) collide on a non-fast-forward push. Queue per-ref instead of
-# cancelling, so no run's doc/release push is dropped.
+# Serialize runs per ref. Docs commits to a PR branch and release tags must not
+# race between runs triggered in quick succession.
 concurrency:
   group: tf-module-ci-${{ github.ref }}
   cancel-in-progress: false
@@ -77,6 +118,53 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Release config: nothing may commit to the default branch (see header).
+      - name: Check release config pushes nothing to the branch
+        working-directory: .
+        run: |
+          found=0
+          for f in .releaserc .releaserc.json .releaserc.yml .releaserc.yaml release.config.js release.config.cjs; do
+            [ -f "$f" ] || continue
+            if grep -nE '@semantic-release/(git|changelog)([^a-z0-9-]|$)' "$f"; then
+              echo "::error file=$f::Remove @semantic-release/git and @semantic-release/changelog: this pipeline releases without committing to the branch; notes go to GitHub Releases."
+              found=1
+            fi
+          done
+          exit "$found"
+
+      - name: Setup Node.js
+        if: inputs.node_dir != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Node package typecheck and tests
+        if: inputs.node_dir != ''
+        working-directory: ${{ inputs.node_dir }}
+        run: |
+          npm ci --ignore-scripts
+          npm run --if-present typecheck
+          npm run --if-present test
+
+      # A committed build output cannot be reviewed by eye. Rebuild it with the
+      # pinned toolchain and fail if the committed copy differs, so what
+      # consumers deploy is exactly what the reviewed source produces.
+      - name: Verify committed bundle matches source
+        if: inputs.bundle_path != '' && inputs.node_dir != ''
+        working-directory: ${{ inputs.node_dir }}
+        env:
+          BUNDLE_PATH: ${{ inputs.bundle_path }}
+          NODE_DIR: ${{ inputs.node_dir }}
+        run: |
+          npm run build
+          cd "$GITHUB_WORKSPACE"
+          if ! git diff --exit-code -- "$BUNDLE_PATH"; then
+            echo "::error file=$BUNDLE_PATH::Committed bundle differs from a clean build of $NODE_DIR. Run 'cd $NODE_DIR && npm ci && npm run build' and commit the result."
+            exit 1
+          fi
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -95,7 +183,7 @@ jobs:
       - name: Setup TFLint
         uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
         with:
-          tflint_version: latest
+          tflint_version: ${{ inputs.tflint_version }}
 
       - name: Run TFLint
         run: |
@@ -104,7 +192,9 @@ jobs:
 
       - name: Run Unit Tests
         if: inputs.unit_test_filter != ''
-        run: terraform test -filter=${{ inputs.unit_test_filter }}
+        env:
+          UNIT_TEST_FILTER: ${{ inputs.unit_test_filter }}
+        run: terraform test -filter="$UNIT_TEST_FILTER"
 
       - name: Run Checkov
         uses: bridgecrewio/checkov-action@c3e106d5f8f4253a6de5110efb41a080f83db294 # v12.3135.0
@@ -115,52 +205,92 @@ jobs:
           skip_check: ${{ inputs.checkov_skip }}
 
   docs:
-    name: Update Docs
+    name: Docs
     needs: validate
-    if: github.event_name == 'push' && inputs.run_docs
+    if: github.event_name == 'pull_request' && inputs.run_docs
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write # commit the regenerated README to a same-repo PR branch
+    env:
+      # Same-repo, non-Dependabot PRs get a write token for the PR branch.
+      CAN_PUSH: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}
     steps:
-      - name: Checkout
+      - name: Checkout PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.head_ref || github.ref_name }}
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.ref }}
+          persist-credentials: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}
 
-      - name: Generate terraform-docs
-        uses: terraform-docs/gh-actions@6de6da0cefcc6b4b7a5cbea4d79d97060733093c # v1.4.1
-        with:
-          working-dir: ${{ inputs.working_dir }}
-          output-file: README.md
-          output-method: inject
-          git-push: true
-          git-commit-message: "docs: auto-update terraform-docs"
+      - name: Install terraform-docs
+        env:
+          TFDOCS_VERSION: ${{ inputs.terraform_docs_version }}
+          TFDOCS_SHA256: ${{ inputs.terraform_docs_sha256 }}
+        run: |
+          tarball="terraform-docs-${TFDOCS_VERSION}-linux-amd64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$tarball" \
+            "https://github.com/terraform-docs/terraform-docs/releases/download/${TFDOCS_VERSION}/${tarball}"
+          echo "${TFDOCS_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP/bin" terraform-docs
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Generate README
+        working-directory: ${{ inputs.working_dir }}
+        run: |
+          terraform-docs --version
+          terraform-docs .
+
+      - name: Commit or check README
+        working-directory: ${{ inputs.working_dir }}
+        run: |
+          if git diff --quiet -- README.md; then
+            echo "README.md is up to date."
+            exit 0
+          fi
+          git --no-pager diff -- README.md
+          if [ "$CAN_PUSH" != "true" ]; then
+            echo "::error file=README.md::README.md is out of date. Run 'terraform-docs .' with the pinned version and commit the result."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git commit -m "docs: update generated terraform-docs"
+          git push
+          echo "::notice::Committed the regenerated README.md to the PR branch. This push does not start a new run; checks shown are for the previous commit."
 
   release:
     name: Semantic Release
-    needs: [validate, docs]
+    needs: validate
     if: github.event_name == 'push' && inputs.run_release
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      issues: write
-      pull-requests: write
+      contents: write # push the release tag, create the GitHub release
+      issues: write # release comments
+      pull-requests: write # release comments
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Pull latest (after docs job may have pushed)
-        run: git pull --ff-only origin ${{ github.ref_name }}
-
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: ${{ inputs.node_version }}
 
-      - name: Install semantic-release plugins
-        run: npm install --no-save semantic-release @semantic-release/commit-analyzer @semantic-release/release-notes-generator @semantic-release/changelog @semantic-release/github @semantic-release/git conventional-changelog-conventionalcommits@7
+      # Exact versions: a release tool published later must not run with the
+      # release token until someone has chosen to adopt it. semantic-release
+      # 26.x requires Node >= 26.13; bump node_version with it.
+      - name: Install semantic-release
+        run: >-
+          npm install --no-save
+          semantic-release@25.0.9
+          @semantic-release/commit-analyzer@13.0.1
+          @semantic-release/release-notes-generator@14.1.1
+          @semantic-release/github@12.0.11
+          conventional-changelog-conventionalcommits@7.0.2
 
       - name: Run semantic-release
         env:
