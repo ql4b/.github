@@ -215,11 +215,14 @@ jobs:
       # Same-repo, non-Dependabot PRs get a write token for the PR branch.
       CAN_PUSH: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}
     steps:
+      # Check out the exact commit this run is for, not the branch name: a
+      # re-run after the PR merged (branch deleted) or moved on then fails at
+      # the push below with a clear message instead of at checkout.
       - name: Checkout PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.ref }}
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}
 
       - name: Install terraform-docs
@@ -243,6 +246,8 @@ jobs:
 
       - name: Commit or check README
         working-directory: ${{ inputs.working_dir }}
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           if git diff --quiet -- README.md; then
             echo "README.md is up to date."
@@ -256,9 +261,18 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add README.md
+          # No [skip ci] here: with squash merges the PR's commit messages are
+          # copied into the merge commit on main, and a [skip ci] there would
+          # skip the release. This push starts a new run, which GitHub holds for
+          # approval; approving it puts checks on the PR's final commit.
           git commit -m "docs: update generated terraform-docs"
-          git push
-          echo "::notice::Committed the regenerated README.md to the PR branch. This push does not start a new run; checks shown are for the previous commit."
+          # Push only as a fast-forward of the commit this run checked out: if
+          # the branch moved on or was deleted (PR merged), this fails.
+          if ! git push origin "HEAD:refs/heads/${HEAD_REF}"; then
+            echo "::error file=README.md::Could not push the regenerated README.md to ${HEAD_REF}: the branch moved on or no longer exists. Re-run on the current head, or run terraform-docs locally."
+            exit 1
+          fi
+          echo "::notice::Committed the regenerated README.md to ${HEAD_REF}. That push starts a new run, which GitHub may hold for approval; approve it to get checks on the PR's final commit."
 
   release:
     name: Semantic Release

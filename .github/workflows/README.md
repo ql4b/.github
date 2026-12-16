@@ -12,6 +12,10 @@ The shared CI + release pipeline for ql4b Terraform modules. It runs:
 - **Docs** (pull requests): regenerates `README.md` with a pinned
   `terraform-docs`. On a same-repo PR it commits the result to the PR branch;
   on Dependabot and fork PRs (read-only token) it fails if `README.md` is stale.
+  The bot's push starts a new run, which GitHub holds for approval; approve it
+  to get checks on the PR's final commit. Do not add `[skip ci]` to that commit:
+  squash merges copy PR commit messages into the merge commit on `main`, where
+  it would skip the release.
 - **Semantic Release** (push): pushes a version tag and creates a GitHub
   release with the notes.
 
