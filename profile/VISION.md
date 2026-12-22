@@ -61,3 +61,5 @@ authority on any protocol.
 [ql4b.com](https://ql4b.com) for the studio, [cloudless.sh](https://cloudless.sh)
 for the research and writing, and the repositories in this organization for the
 code.
+
+<img src="https://ql4b.net/p.gif?s=org&i=vision" width="1" height="1" alt="">
