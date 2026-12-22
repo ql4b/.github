@@ -1,55 +1,63 @@
-# Designing Environments from First Principles
+# How we build
 
-**Simplicity is not a constraint. It’s a direction.**
+**Less noise, more meaning.**
 
-At QL4B, we’re defining an environment of our own — one that supports the way we think and build. One where the environment is *not handed to us* by convention, frameworks, or trends — but *shaped by us*, based on what we know, what we value, and what we want to build.
+QL4B is a small systems-and-signals engineering studio. We build consequential
+systems where the difficulty comes from outside: platforms we don't control,
+protocols that are still settling, actors that don't announce themselves, and
+requirements nobody can state yet. The same capability runs through everything
+we publish: turning uncertain interfaces into working, observable systems.
 
-## We Build Our Own Environment
+Four principles come out of that work.
 
-We choose minimalism not because it’s trendy — but because it gives us:
-- **Control** over execution
-- **Clarity** of purpose
-- **Composability** without overhead
+## Reduce the machinery
 
-Yes, Bash is part of the story — it’s small, fast, and predictable.
-And now Go is part of it too — compiled, sharp-edged, and built for performance.
+Every layer between an idea and its effect is something to understand, patch and
+pay for. We remove framework ceremony until what remains is the job. That is why
+we run shell functions on Lambda, speak raw TCP when a client library hides the
+behavior we need, and measure before claiming a runtime is fast. The benchmarks
+are public in [`lambda-benchmarks`](https://github.com/ql4b/lambda-benchmarks).
 
-But the real story is that **we design the environment** to fit our thinking — not the other way around.
+## Compose from understandable pieces
 
-We are building:
-- Our own **Lambda runtimes**, tuned for how we build — in Bash and Go
-- **Serverless boilerplate** that now supports multi-runtime deployment with minimal switching cost
-- A runtime philosophy that says: *“Let’s separate complexity where it matters, and collapse it where it doesn’t.”*
+Small modules with one job, open source, replaceable. A module is worth
+publishing when someone can read it in an afternoon and know what it does. We
+count success by how well the pieces fit together and are maintained, not by how
+many there are. Our [Terraform modules](https://registry.terraform.io/namespaces/ql4b)
+are the first form this takes, and a single shared pipeline releases them all.
 
-This leads to systems that are:
-- **Local in spirit**, yet scalable in practice  
-- **Streamlined**, yet deeply capable  
-- **Custom**, but not fragile
+## Own the parts that matter
 
-## It’s Not About Bash — It’s About Meaning
+We don't treat a black box as an answer. When a part decides whether the system
+works, we need to be able to read it, test it and change it. That doesn't mean
+building everything. It means knowing which parts we can't afford to rent, and
+using established building blocks for the rest.
 
-Every design decision is shaped by one core filter:  
-> “Does this make sense *for us*? Does it serve the system’s intent?”
+## Make uncertainty explicit
 
-That’s why we’ve extended our environment to Go — not to chase performance, but because it fits. The compiled precision of Go complements the expressive speed of Bash. Each serves a role. The system stays quiet, flexible, and ours.
+Some things can't be known: whether a payment settled, whether a client is who
+it says it is, whether a signal means what it appears to mean. We build so the
+system says what it knows, what it infers and what it doesn't know. Retries are
+bounded, failure modes are named, and stopping safely is a feature. A response
+that says "outcome unknown" is better than one that guesses.
 
-Sometimes that leads us to unconventional answers. That’s fine.  
-We’re not trying to win a popularity contest.  
-We’re building a **quietly powerful stack** — one that reflects how we think.
+## In practice
 
-And because we control the environment, we can:
-- Integrate with headless browsers when needed (CDP Cloud)
-- Split compute roles across layers
-- Route events in our own way
-- Benchmark and optimize at the micro-level
+Our own research systems apply this in the open. They deal with automated
+access to the web, where the other side is unknown by default.
 
-All without needing anyone’s permission.
+- **x402** answers "pay for one request" over plain HTTP.
+- **Web Bot Auth** answers "who signed this request".
+- **Signals** records what arrived and separates what was verified from what
+  was only claimed.
 
-## This Is Just the Start
+They are experiments with live endpoints, and we mark each claim by how much
+we know: required by a standard, observed in a deployment, our current
+reading, or an open question. They show how we work. They don't make us the
+authority on any protocol.
 
-We believe this environment can grow.  
-More functions. More patterns. More expressive, observable, scalable tools.  
-But always: **less noise. More meaning.**
+## Where to find us
 
-This isn’t just a technical framework.  
-It’s **an approach to building**, guided by simplicity, ownership, and clarity.
+[ql4b.com](https://ql4b.com) for the studio, [cloudless.sh](https://cloudless.sh)
+for the research and writing, and the repositories in this organization for the
+code.
