@@ -1,5 +1,3 @@
-# Hi there!
+# QL4B
 
-We are **systems**  builders and **signals** readers
-
-https://ql4b.com
+Organization profile and shared workflows. See [profile/README.md](./profile/README.md).
